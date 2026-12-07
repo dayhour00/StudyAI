@@ -18,7 +18,7 @@ def test_export_contains_russian_text_and_demo_label(extension):
     payload = export_summary(summary, extension, True, [parsed.name])
     if extension == "pdf":
         with pymupdf.open(stream=payload, filetype="pdf") as document:
-            text = "".join(page.get_text() for page in document)
+            text = " ".join(" ".join(page.get_text() for page in document).split())
     elif extension == "docx":
         text = "\n".join(paragraph.text for paragraph in Document(BytesIO(payload)).paragraphs)
     else:
