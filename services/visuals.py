@@ -41,7 +41,8 @@ def font(size):
                  "/System/Library/Fonts/Supplemental/Arial.ttf"):
         if Path(path).is_file():
             return ImageFont.truetype(path, size)
-    return ImageFont.load_default(size=size)
+    from pymupdf import Font
+    return ImageFont.truetype(BytesIO(Font("cjk").buffer), size)
 
 
 def render_visual(visual):
@@ -64,7 +65,20 @@ def render_visual(visual):
             if relation not in {"—", "-", "↔"}:
                 draw.polygon([b, (b[0]-14*cos(angle-.45), b[1]-14*sin(angle-.45)),
                               (b[0]-14*cos(angle+.45), b[1]-14*sin(angle+.45))], fill=violet)
-            draw.text((40, 490+31*(i-1)), f"{i}. {start}   {relation}   {end}", fill=ink, font=face)
+            top = 490+31*(i-1)
+            prefix = f"{i}. {start}"
+            draw.text((40, top), prefix, fill=ink, font=face)
+            left = 50+draw.textlength(prefix, font=face)
+            if relation in {"→","←","↔","—","-","->","<-","<->"}:
+                right, mid = left+36, top+12
+                draw.line((left,mid,right,mid), fill=violet, width=3)
+                if relation in {"→","->","↔","<->"}:
+                    draw.polygon([(right,mid),(right-8,mid-5),(right-8,mid+5)], fill=violet)
+                if relation in {"←","<-","↔","<->"}:
+                    draw.polygon([(left,mid),(left+8,mid-5),(left+8,mid+5)], fill=violet)
+                draw.text((right+10,top), end, fill=ink, font=face)
+            else:
+                draw.text((left,top), f"{relation}   {end}", fill=ink, font=face)
         for i,(node,(x,y)) in enumerate(coords.items(),1):
             draw.ellipse((x-30,y-30,x+30,y+30),fill=pale,outline=violet,width=2)
             draw.text((x,y), node if len(node)<5 else str(i), anchor="mm", font=face, fill=ink)
