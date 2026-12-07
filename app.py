@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from uuid import uuid4
 from datetime import datetime
 import hashlib
 from pathlib import Path
@@ -20,7 +21,7 @@ from services.summarizer import MODES, demo_summary, summarize
 
 ROOT = Path(__file__).parent
 PAGES = ("Главная", "Создание конспекта", "Ключевые термины", "Самопроверка",
-         "История текущей сессии", "Настройки", "О проекте")
+         "История конспектов", "Настройки", "О проекте")
 DEMO = "Демонстрация"
 EXPORTS = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
            "md": "text/markdown", "txt": "text/plain"}
@@ -31,7 +32,7 @@ st.set_page_config(page_title="StudyAI", layout="wide", initial_sidebar_state="e
 
 @dataclass(frozen=True)
 class StudyResult:
-    identifier: int
+    identifier: int | str
     created: str
     seconds: float
     mode: str
@@ -60,6 +61,60 @@ def initialize():
 
 def current_result():
     return next((row for row in st.session_state.history if row.identifier == st.session_state.active), None)
+
+
+history_storage = st.components.v2.component("studyai_history", js="""
+export default function ({data, setStateValue}) {
+    const prefix = "studyai.notes.v1.";
+    try {
+        for (const note of data.notes) {
+            const key = prefix + note.identifier;
+            if (localStorage.getItem(key) === null)
+                localStorage.setItem(key, JSON.stringify(note));
+        }
+        if (data.load) {
+            const notes = [];
+            for (const key of Object.keys(localStorage)) {
+                if (!key.startsWith(prefix)) continue;
+                try { notes.push(JSON.parse(localStorage.getItem(key))); } catch {}
+            }
+            setStateValue("snapshot", {notes});
+        }
+    } catch {
+        setStateValue("error", "Хранилище браузера недоступно или заполнено. Скачайте конспект перед закрытием страницы.");
+    }
+}
+""")
+
+
+def sync_browser_history():
+    state = st.session_state
+    known = {row.identifier for row in state.history}
+    notes = [dict(vars(row), summary=row.summary.model_dump()) for row in state.history]
+    result = history_storage(key="notes_storage", data={"notes": notes, "load": not state.get("history_loaded")},
+                             default={"snapshot": None, "error": None},
+                             on_snapshot_change=lambda: None, on_error_change=lambda: None)
+    if result.error:
+        st.warning(result.error)
+        return
+    if not state.get("history_loaded") and result.snapshot:
+        state.history_loaded = True
+        for item in result.snapshot.get("notes", []):
+            try:
+                row = StudyResult(**dict(item, summary=Summary.model_validate(item["summary"])))
+                datetime.strptime(row.created,"%d.%m.%Y %H:%M")
+                if not isinstance(row.identifier, (int,str)) or not isinstance(row.seconds,(float,int)):
+                    continue
+                if row.identifier not in known:
+                    state.history.append(row)
+                    known.add(row.identifier)
+            except (ValueError, KeyError, TypeError):
+                continue
+        if state.history:
+            state.history.sort(key=lambda row: datetime.strptime(row.created,"%d.%m.%Y %H:%M"))
+            if state.active is None:
+                state.active = state.history[-1].identifier
+            st.rerun()
 
 
 def ai_for(provider, model):
@@ -200,7 +255,7 @@ def create_page():
             st.error(str(exc))
         else:
             elapsed = time.perf_counter() - started
-            identifier = len(st.session_state.history) + 1
+            identifier = uuid4().hex
             result = StudyResult(identifier, datetime.now().astimezone().strftime("%d.%m.%Y %H:%M"),
                                  elapsed, mode, provider, model, [doc.name for doc in documents], summary)
             st.session_state.history.append(result)
@@ -211,7 +266,7 @@ def create_page():
     if result := current_result():
         st.divider()
         if not documents or result.names != [doc.name for doc in documents]:
-            st.caption("Результат из истории текущей сессии.")
+            st.caption("Результат из истории конспектов.")
         show_summary(result)
 
 
@@ -303,7 +358,8 @@ def choose_result(identifier):
 
 
 def history_page():
-    st.title("История текущей сессии")
+    st.title("История конспектов")
+    st.caption("Конспекты сохраняются в этом браузере на этом устройстве.")
     if not st.session_state.history:
         st.info("Готовых конспектов пока нет.")
     for row in reversed(st.session_state.history):
@@ -359,3 +415,4 @@ with st.sidebar:
     st.caption(f"Обработка · {st.session_state.provider}")
 views = (home, create_page, terms_page, quiz_page, history_page, settings_page, about_page)
 views[PAGES.index(selected)]()
+sync_browser_history()
