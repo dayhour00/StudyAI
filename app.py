@@ -14,6 +14,7 @@ from services.ai_service import AIError, AIService
 from services.document_parser import DocumentError, ParsedDocument, parse_document
 from services.exporter import export_summary
 from services.models import Quiz, Summary
+from services.visuals import render_visual
 from services.quiz_generator import generate_quiz, score_quiz
 from services.summarizer import MODES, demo_summary, summarize
 
@@ -151,11 +152,19 @@ def show_summary(result: StudyResult):
             for point in section.points:
                 st.text(point.text)
                 st.caption(literal(point.source))
+            if visual := section.visual:
+                st.markdown("**" + literal(visual.title) + "**")
+                if visual.kind == "table":
+                    import pandas as pd
+                    st.table(pd.DataFrame(visual.rows, columns=visual.columns))
+                else:
+                    st.image(render_visual(visual))
+                st.caption(literal(visual.source))
     for label, entries in (("Ключевые мысли", summary.key_ideas), ("Формулы", summary.formulas),
                            ("Примеры", summary.examples), ("Итоговые выводы", summary.conclusions)):
+        if not entries:
+            continue
         with st.expander(label, expanded=label == "Итоговые выводы"):
-            if not entries:
-                st.caption("В материале не выделены.")
             for point in entries:
                 st.text(point.text)
                 st.caption(literal(point.source))
@@ -170,7 +179,7 @@ def create_page():
     provider = st.session_state.provider
     model = st.session_state.models.get(provider, "")
     if provider == DEMO:
-        st.info("Демонстрация использует простые правила отбора строк. Поставщика ИИ можно выбрать в настройках.")
+        st.info("Без подключения ИИ StudyAI собирает выдержки по темам. Для связного пересказа своими словами выберите языковую модель в настройках.")
     consent = False
     if provider == "OpenAI":
         consent = st.checkbox("Разрешаю отправить извлечённый текст и названия файлов в OpenAI. Запросы могут расходовать квоту.",
