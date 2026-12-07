@@ -26,7 +26,7 @@ def test_demo_user_flow():
     app.button[1].click().run()
     assert not app.exception
     assert app.metric[0].label == "Результат"
-    app.radio(key="nav").set_value("История текущей сессии").run()
+    app.radio(key="nav").set_value("История конспектов").run()
     assert any("Открыть конспект" == button.label for button in app.button)
     app.radio(key="nav").set_value("Настройки").run()
     assert not app.exception
