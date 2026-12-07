@@ -12,6 +12,15 @@ MODES = {
     "Подробный": "Дай до 15 ключевых мыслей, сохрани нюансы, формулы и примеры из источника.",
 }
 SCHEMA_GUIDE = (
+    "Составь учебное объяснение своими словами: что утверждает автор, почему, как работает, "
+    "что следует запомнить. Охвати все существенные темы до конца материала. "
+    "Пропускай оглавление, вопросы, шапки и служебные строки. Описание раскрывает тему, "
+    "вывод обобщает, определения объясняют. Не повторяй одно предложение в разных блоках. "
+    "В section.visual поставь null, если текст самодостаточен. Для сравнения двух и более объектов "
+    "создай table, для упорядоченных этапов process (название этапа и действие), "
+    "для наглядного рисунка связей drawing (узел, отношение, узел). В drawing направление "
+    "слева направо, ненаправленную связь обозначь ↔. Все значения, подписи, отношения и "
+    "порядок должны следовать из одного источника, скопируй его метку source. "
     "Заполни title, description, sections, key_ideas, terms, formulas, examples, conclusions. "
     "В каждом пункте и термине дословно скопируй поле source из входных данных. "
     "Для отсутствующих определений, формул и примеров верни пустые массивы. "
@@ -71,7 +80,7 @@ def merge_material(pair, mode):
     limit = {"Краткий": 3, "Стандартный": 5, "Подробный": 8}[mode]
     material = []
     for summary, _ in pair:
-        sections = [{"title": section.title[:140], "points": section.points[:2]}
+        sections = [{"title": section.title[:140], "points": section.points[:2], "visual": section.visual}
                     for section in summary.sections[:limit]]
         compact = {
             "title": summary.title[:140], "description": summary.description[:190],
@@ -87,7 +96,8 @@ def merge_material(pair, mode):
 
         payload = [{
             "title": value["title"], "description": value["description"],
-            "sections": [{"title": section["title"], "points": [compact_item(item) for item in section["points"]]}
+            "sections": [{"title": section["title"], "points": [compact_item(item) for item in section["points"]],
+                          "visual": section["visual"].model_dump() if section["visual"] and text_limit==260 else None}
                          for section in value["sections"]],
             **{key: [compact_item(item) for item in value[key]]
                for key in ("key_ideas", "terms", "formulas", "examples", "conclusions")},
@@ -132,104 +142,9 @@ def summarize(documents: list[ParsedDocument], mode: str, ai: AIService,
     return partial[0][0]
 
 
-def passages_summary(documents, mode):
-    """Extract whole statements from each part of a PDF reader."""
-    groups = {}
-    for index, document in enumerate(documents, 1):
-        marked = any(re.search(r"(?im)^\s*Документ\s+\d+\s*$", s.text) for s in document.sources)
-        section = None
-        skip = marked
-        for source in document.sources:
-            label = f"[{index}] {document.name[:140]}, {source.location}"
-            if not marked:
-                section = label
-                skip = False
-            blocks = re.split(r"(?im)^\s*(Документ\s+\d+|Задания для самостоятельной работы|Раздел\s+\d+\.[^\n]*)\s*$", source.text)
-            for position, block in enumerate(blocks):
-                if position % 2:
-                    skip = not block.lower().startswith("документ")
-                    if not skip:
-                        section = f"{document.name[:80]} · {block.strip()}"
-                    continue
-                if skip or not section:
-                    continue
-                if position > 0:
-                    lines = block.strip("\r\n").splitlines()
-                    heading = []
-                    while lines and len(heading) < 4 and len(lines[0]) - len(lines[0].lstrip()) >= 2:
-                        heading.append(lines.pop(0).strip())
-                        if heading[-1].endswith("..."):
-                            break
-                    if heading:
-                        section += " · " + " ".join(heading)[:200]
-                        block = "\n".join(lines)
-                body = re.split(r"(?im)^\s*Источник\s*:", block)[0]
-                body = re.sub(r"(?m)^\s*\d{1,4}\s*$", "", body)
-                for paragraph in re.split(r"\n[ \t]*\n|\n(?=[ \t]{3,}[А-ЯЁ])", body):
-                    paragraph = re.sub(r"\s+", " ", paragraph).strip()
-                    for sentence in re.split(r'(?<!\b[А-ЯЁA-Z]\.)(?<=[.!?])\s+(?=[А-ЯЁA-Z«])', paragraph):
-                        if (35 <= len(sentence) <= 520 and sentence.endswith((".", "!", "»"))
-                                and "?" not in sentence and not sentence[0].islower()):
-                            point = Evidence(text=sentence, source=label)
-                            groups.setdefault(section, []).append(point)
-    if not groups:
-        return None
-    limit = {"Краткий": 2, "Стандартный": 4, "Подробный": 7}[mode]
-    keys = list(groups)
-    if len(keys) > 20:
-        keys = [keys[round(i * (len(keys) - 1) / 19)] for i in range(20)]
-    sections, ideas, conclusions = [], [], []
-    for key in keys:
-        points = list({p.text: p for p in groups[key]}.values())
-        def rank(point):
-            fact = re.search(r"\b\d{2,4}\b|в результате|послужил|обязуется|запрещ|причин|вступил", point.text, re.I)
-            return (bool(fact), 65 <= len(point.text) <= 340)
-        ordered = sorted(points, key=rank, reverse=True)
-        ideas.append(ordered[0])
-        selected = ordered[1:limit + 1] or ordered[:1]
-        sections.append(Section(title=key, points=sorted(selected, key=points.index)))
-        remaining = [p for p in points if p not in [ordered[0], *selected]]
-        if remaining:
-            conclusions.append(max(reversed(remaining), key=rank))
-    return Summary(title=documents[0].name.rsplit(".", 1)[0][:140],
-                   description="Подборка утверждений из источников. Предложения сгруппированы по документам или страницам.",
-                   sections=sections, key_ideas=ideas, terms=[], examples=[], formulas=[],
-                   conclusions=conclusions[:15] or ideas[-1:])
-
-
 def demo_summary(documents: list[ParsedDocument], mode: str) -> Summary:
-    chunks = source_chunks(documents)
-    if not chunks:
-        raise AIError("Загрузите документ с текстом.")
-    if all(doc.name.lower().endswith(".pdf") and any(
-        re.search(r"(?im)^\s*Документ\s+\d+\s*$", source.text) for source in doc.sources
-    ) for doc in documents):
-        result = passages_summary(documents, mode)
-        if result is not None:
-            return result
-    limits = {"Краткий": 2, "Стандартный": 4, "Подробный": 7}
-    selected = []
-    terms, formulas, examples = [], [], []
-    seen_terms = set()
-    for chunk in chunks:
-        for entry in chunk:
-            for line in entry["text"].splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                point = Evidence(text=line[:350], source=entry["source"])
-                if len(selected) < limits[mode]:
-                    selected.append(point)
-                term = re.fullmatch(r"([^:=]{2,65})\s*[:—–]\s*(.{12,})", line)
-                if (term and len(terms) < 30
-                        and term[1].strip().casefold() not in seen_terms | {"формула", "пример"}):
-                    seen_terms.add(term[1].strip().casefold())
-                    terms.append(Term(name=term[1].strip(), definition=term[2][:360], source=point.source))
-                if re.match(r"формула\s*:", line, re.I) and len(formulas) < 20:
-                    formulas.append(point)
-                if re.match(r"пример\s*:", line, re.I) and len(examples) < 20:
-                    examples.append(point)
-    return Summary(title=f"Выдержки из материала: {documents[0].name[:140]}",
-                   description="Демонстрационный режим. Строки отобраны из документов по простым правилам.",
-                   sections=[Section(title="Фрагменты текста", points=selected)], key_ideas=selected,
-                   terms=terms, formulas=formulas, examples=examples, conclusions=selected[-1:])
+    from .extractive import build_notes
+
+    if not documents or sum(doc.chars for doc in documents) > MAX_CHARS:
+        raise AIError("Проверьте объём загруженных документов.")
+    return build_notes(documents, mode)

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from io import BytesIO
+import base64
 import os
 from pathlib import Path
 import re
 
 from docx import Document
+from docx.shared import Inches
+from PIL import Image
 
 from .models import Summary
+from .visuals import render_visual
 
 
 def content_blocks(summary: Summary, demo: bool, names: list[str]):
@@ -19,18 +23,21 @@ def content_blocks(summary: Summary, demo: bool, names: list[str]):
         yield 2, section.title
         for item in section.points:
             yield -1, f"{item.text} [{item.source}]"
+        if section.visual:
+            yield 3, section.visual.title
+            yield 4, section.visual
+            yield 0, section.visual.source
     for label, entries in (
         ("Ключевые мысли", summary.key_ideas), ("Формулы", summary.formulas),
         ("Примеры", summary.examples), ("Выводы", summary.conclusions),
     ):
-        yield 2, label
         if not entries:
-            yield 0, "В материале не выделены."
+            continue
+        yield 2, label
         for item in entries:
             yield -1, f"{item.text} [{item.source}]"
-    yield 2, "Ключевые термины"
-    if not summary.terms:
-        yield 0, "В материале не выделены."
+    if summary.terms:
+        yield 2, "Ключевые термины"
     for term in summary.terms:
         yield -1, f"{term.name}: {term.definition} [{term.source}]"
     yield 2, "Загруженные документы"
@@ -82,6 +89,19 @@ def make_pdf(blocks) -> bytes:
         writer = pymupdf.TextWriter(page.rect)
         y = 55
         for level, text in blocks:
+            if level == 4:
+                png = render_visual(text)
+                with Image.open(BytesIO(png)) as image:
+                    scale = min((page.rect.width-90)/image.width, (page.rect.height-140)/image.height)
+                    w, h = image.width*scale, image.height*scale
+                if y+h > page.rect.height-45:
+                    writer.write_text(page)
+                    page = pdf.new_page()
+                    writer = pymupdf.TextWriter(page.rect)
+                    y = 55
+                page.insert_image(pymupdf.Rect(45,y,45+w,y+h),stream=png)
+                y += h+18
+                continue
             size = {1: 20, 2: 15}.get(level, 11)
             x = 56 if level == -1 else 45
             for line in wrap_lines(("- " if level == -1 else "") + text, font, size, page.rect.width - x - 45):
@@ -105,6 +125,16 @@ def export_summary(summary: Summary, format_name: str, demo: bool, names: list[s
     if format_name == "docx":
         document = Document()
         for level, text in blocks:
+            if level == 4:
+                if text.kind == "table":
+                    table = document.add_table(rows=0, cols=len(text.columns))
+                    table.style = "Table Grid"
+                    for row in [text.columns, *text.rows]:
+                        for cell, value in zip(table.add_row().cells, row):
+                            cell.text = value
+                else:
+                    document.add_picture(BytesIO(render_visual(text)),width=Inches(6))
+                continue
             safe_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
             if level > 0:
                 document.add_heading(safe_text, level=level)
@@ -118,6 +148,17 @@ def export_summary(summary: Summary, format_name: str, demo: bool, names: list[s
     if format_name == "md":
         def escape_markdown(text):
             return re.sub(r"([\\`*_{}\[\]<>#!|])", r"\\\1", text).replace("\n", "\n  ")
-        lines = [({1: "# ", 2: "## ", -1: "- "}.get(level, "") + escape_markdown(text)) for level, text in blocks]
+        lines = []
+        for level, text in blocks:
+            if level != 4:
+                lines.append({1: "# ", 2: "## ", 3: "### ", -1: "- "}.get(level, "") + escape_markdown(text))
+                continue
+            if text.kind != "table":
+                png = base64.b64encode(render_visual(text)).decode("ascii")
+                lines.append(f"![{escape_markdown(text.title)}](data:image/png;base64,{png})")
+            rows = [text.columns, ["---"]*len(text.columns), *text.rows]
+            lines.append("\n".join("| " + " | ".join(escape_markdown(cell) for cell in row) + " |" for row in rows))
         return ("\n\n".join(lines) + "\n").encode("utf-8")
-    return ("\n\n".join(("- " if level == -1 else "") + text for level, text in blocks) + "\n").encode("utf-8-sig")
+    lines = ["\n".join(" | ".join(row) for row in [text.columns,*text.rows]) if level == 4
+             else ("- " if level == -1 else "") + text for level, text in blocks]
+    return ("\n\n".join(lines)+"\n").encode("utf-8-sig")

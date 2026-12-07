@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from .visuals import Visual
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
 
@@ -17,6 +18,7 @@ class Evidence(StrictModel):
 class Section(StrictModel):
     title: Text
     points: list[Evidence] = Field(min_length=1, max_length=12)
+    visual: Visual | None = None
 
 
 class Term(StrictModel):
@@ -38,6 +40,7 @@ class Summary(StrictModel):
     def verify_sources(self, allowed: set[str]) -> None:
         evidence = [point for section in self.sections for point in section.points]
         evidence.extend(self.key_ideas + self.formulas + self.examples + self.conclusions)
+        evidence.extend(section.visual for section in self.sections if section.visual)
         if any(item.source not in allowed for item in [*evidence, *self.terms]):
             raise ValueError("Модель указала неизвестный источник.")
 
