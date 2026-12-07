@@ -1,0 +1,16 @@
+[data-testid="stMainBlockContainer"] {max-width: 1080px; padding-top: 2.8rem; padding-bottom: 4rem;}
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top: .8rem;}
+[data-testid="stSidebar"] h2 {letter-spacing: -.055em; font-weight: 800;}
+[data-testid="stSidebar"] [role="radiogroup"] label {padding: .28rem 0;}
+[data-testid="stHeading"] h1 {letter-spacing: -.05em; line-height: 1.05;}
+.study-hero {background: linear-gradient(118deg,#2c257e,#5140be 65%,#693cab); color:#fff; border-radius: 22px; padding: clamp(24px,5vw,56px);}
+.study-hero h1 {color:#fff; font-size:clamp(2rem,4.7vw,3.8rem); margin:0 0 .65rem; line-height:1.04; letter-spacing:-.05em; max-width: 13em;}
+.study-hero p {color:#f0edff; max-width: 34em; font-size:1.06rem; margin:0;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 16px;}
+[data-testid="stFileUploaderDropzone"] {border-radius: 14px; border: 1px dashed #8074cc;}
+[data-testid="stMarkdownContainer"] p {overflow-wrap:anywhere;}
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] {padding-top:3rem; padding-inline:1.1rem;}
+  [data-testid="stHorizontalBlock"] {flex-wrap:wrap;}
+  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {min-width: min(100%, 165px);}
+}
